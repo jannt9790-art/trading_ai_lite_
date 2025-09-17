@@ -1,0 +1,76 @@
+def update_market_data():
+    for symbol in symbols:
+        for tf in timeframes:
+            try:
+                data = yf.download(symbol, period="1d", interval=tf)
+                if len(data)<20: continue
+                data = ensemble_prediction(data)
+                market_data[symbol][tf] = data
+                latest_signal = data['Signal'].iloc[-1]
+                ai_prob = data['AI_Prob'].iloc[-1]
+                if alert_history[symbol][tf]!=latest_signal:
+                    message = f"{time.strftime('%Y-%m-%d %H:%M:%S')} -> {symbol} [{tf}]: {latest_signal}, AI Prob: {ai_prob:.1f}%"
+                    send_telegram_text(message)
+                    log_alert(symbol, tf, latest_signal, ai_prob)
+                    alert_history[symbol][tf]=latest_signal
+            except Exception as e:
+                print(f"Error updating {symbol} {tf}: {e}")
+
+schedule.every(1).minutes.do(update_market_data)
+threading.Thread(target=lambda: [schedule.run_pending() or time.sleep(1) for _ in iter(int,1)], daemon=True).start()
+
+# -----------------------------
+app = dash.Dash(name)
+app.layout = html.Div([
+    html.H1("Visual AI Ensemble Trading Dashboard"),
+    html.Div([
+        html.Label("Select Symbol:"),
+        dcc.Dropdown(id='symbol-dropdown', options=[{'label': s, 'value': s} for s in symbols], value=symbols[0]),
+        html.Label("Select Timeframe:"),
+        dcc.Dropdown(id='tf-dropdown', options=[{'label': tf, 'value': tf} for tf in timeframes], value=timeframes[0]),
+    ], style={'width':'30%'}),
+    dcc.Graph(id='live-candlestick'),
+    html.H2("Signal Summary & AI Ensemble Prediction"),
+    html.Div(id='signal-summary'),
+    dcc.Interval(id='interval-component', interval=60*1000, n_intervals=0)
+])
+
+@app.callback(
+    Output('live-candlestick','figure'),
+    [Input('symbol-dropdown','value'),
+     Input('tf-dropdown','value'),
+     Input('interval-component','n_intervals')]
+)
+def update_graph(symbol, tf, n):
+    data = market_data[symbol][tf]
+    if data.empty: return go.Figure()
+    fig = go.Figure()
+    
+    # Heatmap background based on AI probability
+    colors=[]
+    for prob, sig in zip(data['AI_Prob'], data['Signal']):
+        if sig=='CALL': colors.append(f'rgba(0,255,0,{prob/100*0.5})') # Green gradient
+        elif sig=='PUT': colors.append(f'rgba(255,0,0,{prob/100*0.5})')  # Red gradient
+        else: colors.append(f'rgba(128,128,128,0.2)')                   # Gray for HOLD
+    
+    for i in range(len(data)):
+        fig.add_shape(type='rect', x0=data.index[i], x1=data.index[i], y0=min(data['Low']), y1=max(data['High']),
+                      line=dict(width=0), fillcolor=colors[i], layer='below')
+    
+    # Candlestick
+    fig.add_trace(go.Candlestick(x=data.index, open=data['Open'], high=data['High'], low=data['Low'], close=data['Close'], name='Candlestick'))
+    # EMA
+    fig.add_trace(go.Scatter(x=data.index, y=data['EMA10'], mode='lines', name='EMA10', line=dict(color='blue', width=1)))
+    fig.add_trace(go.Scatter(x=data.index, y=data['EMA50'], mode='lines', name='EMA50', line=dict(color='red', width=1)))
+    # CALL/PUT markers
+    call_signals = data[data['Signal']=='CALL']
+    put_signals = data[data['Signal']=='PUT']
+    fig.add_trace(go.Scatter(x=call_signals.index, y=call_signals['Close'], mode='markers', marker_symbol='triangle-up', marker_color='green', name='CALL', marker_size=12, hovertext=[f"Signal: CALL<br>Prob: {p:.1f}%" for p in call_signals['AI_Prob']]))
+    fig.add_trace(go.Scatter(x=put_signals.index, y=put_signals['Close'], mode='markers', marker_symbol='triangle-down', marker_color='red', name='PUT', marker_size=12, hovertext=[f"Signal: PUT<br>Prob: {p:.1f}%" for p in put_signals['AI_Prob']]))
+    # AI Ensemble Probability line
+    fig.add_trace(go.Scatter(x=data.index, y=data['AI_Prob'], mode='lines', name='Ensemble Prob (%)', yaxis='y2', line=dict(color='orange', width=2)))
+        # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
+        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+    - name: Test with pytest
+      run: |
+        pytest
